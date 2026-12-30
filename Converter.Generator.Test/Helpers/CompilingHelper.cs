@@ -22,6 +22,7 @@ public sealed class CompilingHelper : ICompilingHelper
     private readonly Dictionary<string, string> _globalOptions = new Dictionary<string, string>();
     private readonly HashSet<string> _references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly List<ISourceGenerator> _siblingGenerators = new List<ISourceGenerator>();
+    private GeneratorDriverOptions _driverOptions;
 
     /// <summary>
     /// Everything this process has loaded, so a test case can use whatever its test does, and the
@@ -88,6 +89,13 @@ public sealed class CompilingHelper : ICompilingHelper
         return this;
     }
 
+    public ICompilingHelper SetDriverOptions(GeneratorDriverOptions options)
+    {
+        _driverOptions = options;
+
+        return this;
+    }
+
     public CompilingResult Compile()
     {
         if (_syntaxTrees.Count == 0)
@@ -107,7 +115,8 @@ public sealed class CompilingHelper : ICompilingHelper
             .Create(
                 new ISourceGenerator[] { generator }.Concat(_siblingGenerators),
                 _additionalFiles,
-                optionsProvider: new OptionsProvider(_globalOptions))
+                optionsProvider: new OptionsProvider(_globalOptions),
+                driverOptions: _driverOptions)
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
 
         var generatedSources = driver

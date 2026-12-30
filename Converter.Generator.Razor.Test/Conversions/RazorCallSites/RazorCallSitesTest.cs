@@ -139,3 +139,13 @@ public class RazorCallSitesTest : RazorConversionTestBase<RazorCallSitesComposit
         Assert.AreEqual(person.Name, view.Name);
     }
 }
+
+/// <summary>
+/// The same Razor files in a host that does not root generated files in a directory: the paths of
+/// Razor's trees are relative on both sides then.
+/// </summary>
+[TestClass]
+public class RazorCallSitesOfUnrootedFilesTest : RazorCallSitesTest
+{
+    protected override string GeneratedFilesDirectory => null;
+}
