@@ -62,7 +62,10 @@ internal sealed class RazorSources
         _files = files;
     }
 
-    /// <summary>Razor's C#, empty unless the project injects the converting service into Razor files.</summary>
+    /// <summary>
+    /// Razor's C# the compilation does not have yet, empty unless the project injects the converting
+    /// service into Razor files.
+    /// </summary>
     public ImmutableArray<SyntaxTree> SyntaxTrees { get; }
 
     /// <summary>
@@ -108,7 +111,7 @@ internal sealed class RazorSources
             options,
             context.CancellationToken);
 
-        return new RazorSources(run.SyntaxTrees, files, run.Problem);
+        return new RazorSources(GetUnknown(run.SyntaxTrees, context.Compilation), files, run.Problem);
     }
 
     /// <summary>The compilation with Razor's C# in it, to bind its call sites in.</summary>
@@ -146,6 +149,47 @@ internal sealed class RazorSources
 
         return Location.Create(mapped.Path, span, mapped.Span);
     }
+
+    /// <summary>
+    /// The trees of <paramref name="razorTrees"/> that are not in <paramref name="compilation"/> already.
+    /// Since the .NET 11 SDK, Razor's generator writes the members of a component (<c>@inject</c>,
+    /// <c>@code</c>) into a pre-compilation output, <c>*.decl.g.cs</c>, which every generator is shown.
+    /// Added once more, each of those members would be declared twice, every use of it ambiguous, and
+    /// a conversion through an injected service would bind to nothing and be left out silently.
+    /// </summary>
+    /// <remarks>
+    /// The compiler roots the path of a generated tree in its output directory, the driver run here
+    /// does not, so the paths are the same from the end only.
+    /// </remarks>
+    internal static ImmutableArray<SyntaxTree> GetUnknown(ImmutableArray<SyntaxTree> razorTrees, Compilation compilation)
+    {
+        if (razorTrees.IsEmpty)
+        {
+            return razorTrees;
+        }
+
+        var known = compilation.SyntaxTrees
+            .Select(t => NormalizePath(t.FilePath))
+            .ToLookup(GetFileName, StringComparer.Ordinal);
+
+        return razorTrees
+            .Where(t =>
+            {
+                var path = NormalizePath(t.FilePath);
+
+                return known[GetFileName(path)].Any(k => IsSameFile(k, path)) == false;
+            })
+            .ToImmutableArray();
+    }
+
+    private static bool IsSameFile(string path, string relativePath)
+    {
+        return path == relativePath || path.EndsWith("/" + relativePath, StringComparison.Ordinal);
+    }
+
+    private static string NormalizePath(string path) => path.Replace('\\', '/');
+
+    private static string GetFileName(string normalizedPath) => normalizedPath.Substring(normalizedPath.LastIndexOf('/') + 1);
 
     private static bool IsInjected(
         GeneratorExecutionContext context,

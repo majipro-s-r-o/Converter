@@ -20,8 +20,9 @@ namespace Majipro.Converter.Generator.Razor.Test;
 /// <remarks>
 /// Razor's generator writes the real classes of the Razor files into the compilation that is emitted
 /// - which is what lets a case compile and run at all, with its code behind files and components -
-/// and the generator under test never sees them. What it finds, it found by running Razor's
-/// generator itself.
+/// and the generator under test does not see them, except for the declarations (<c>*.decl.g.cs</c>)
+/// the .NET 11 SDK shows to every generator. The calls it finds in markup, it found by running
+/// Razor's generator itself.
 /// </remarks>
 public abstract class RazorConversionTestBase<TComposition> : ConversionTestBase<TComposition>
 {
@@ -38,11 +39,25 @@ public abstract class RazorConversionTestBase<TComposition> : ConversionTestBase
     {
     }
 
+    /// <summary>
+    /// Where generated files are rooted. The compiler always roots them, in the <c>obj</c> folder, so
+    /// that is what a case does unless it says <c>null</c>.
+    /// </summary>
+    protected virtual string GeneratedFilesDirectory => Path.Combine(AppContext.BaseDirectory, "obj", "generated");
+
     protected override ICompilingHelper Configure(ICompilingHelper compilingHelper)
     {
         compilingHelper = compilingHelper
             .AddGlobalOption(RazorSources.GeneratorOption, RazorGenerator)
             .AddGlobalOption("build_property.RazorLangVersion", "latest");
+
+        if (GeneratedFilesDirectory != null)
+        {
+            compilingHelper = compilingHelper.SetDriverOptions(new GeneratorDriverOptions(
+                IncrementalGeneratorOutputKind.None,
+                trackIncrementalGeneratorSteps: false,
+                baseDirectory: GeneratedFilesDirectory));
+        }
 
         foreach (var reference in References.Value)
         {

@@ -30,9 +30,15 @@ public interface ICompilingHelper
 
     /// <summary>
     /// Another generator of the same build - the Razor SDK's, say. What it writes is part of the compilation that is emitted,
-    /// and, like every generator's output, never seen by the generator under test.
+    /// and not seen by the generator under test, except for what a generator registers as a pre-compilation output.
     /// </summary>
     ICompilingHelper AddSiblingGenerator(ISourceGenerator generator);
+
+    /// <summary>
+    /// Options of the driver the generators run in. Made by the caller, since what they can say depends on the version of
+    /// Roslyn a suite runs on - the directory generated files are rooted in is newer than the oldest one supported.
+    /// </summary>
+    ICompilingHelper SetDriverOptions(GeneratorDriverOptions options);
 
     /// <summary>Compiles what was added, running the generator under test and every sibling generator over it.</summary>
     CompilingResult Compile();
