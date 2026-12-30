@@ -1,7 +1,6 @@
 *.swp
 *.*~
 project.lock.json
-global.json
 .DS_Store
 *.pyc
 nupkg/
