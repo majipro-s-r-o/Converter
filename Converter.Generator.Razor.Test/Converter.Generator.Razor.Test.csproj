@@ -1,57 +1,82 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
-    </PropertyGroup>
+    <!-- The target frameworks, net10.0 and net11.0, come from Directory.Build.props.
 
-    <!-- Razor's source generator is not a package: it ships with the SDK and is built against the
+         Razor's source generator is not a package: it ships with the SDK and is built against the
          compiler of the same SDK, which is the only compiler that can run it. So this suite runs on
-         that compiler and that generator - the SDK building it - exactly as a consuming project's
-         build does, and has no floor of its own. Converter.Generator.Test is what drives the
-         generator on the oldest Roslyn it claims to support.
+         that compiler and that generator, exactly as a consuming project's build does, and has no
+         floor of its own. Converter.Generator.Test is what drives the generator on the oldest Roslyn
+         it claims to support.
 
-         The compiler is where RoslynTargetsPath says, which the SDK sets per MSBuild: on the CLI (Core
-         MSBuild) it is the SDK's Roslyn folder, which holds the build tasks, with the compiler in its
-         bincore subfolder; in Visual Studio (.NET Framework MSBuild) it is the SDK's Roslyn\binfx,
-         which holds the compiler directly. The Razor SDK is named from NetCoreRoot and NETCoreSdkVersion,
-         the same under both MSBuilds - not from MSBuildSDKsPath, which in Visual Studio is its own
-         MSBuild\Sdks folder, where there is no Razor SDK. With MSBuildSDKsPath the generator list came
-         out empty there, and every test failed in Assembly.LoadFrom("") instead of at build. -->
-    <PropertyGroup>
-        <_SdkDirectory>$([MSBuild]::NormalizeDirectory('$(NetCoreRoot)', 'sdk', '$(NETCoreSdkVersion)'))</_SdkDirectory>
-        <_SdkRoslynDirectory Condition="'$(MSBuildRuntimeType)' == 'Core'">$(RoslynTargetsPath)\bincore\</_SdkRoslynDirectory>
-        <_SdkRoslynDirectory Condition="'$(MSBuildRuntimeType)' != 'Core'">$(RoslynTargetsPath)\</_SdkRoslynDirectory>
-        <_SdkRazorGeneratorDirectory>$(_SdkDirectory)Sdks\Microsoft.NET.Sdk.Razor\source-generators\</_SdkRazorGeneratorDirectory>
-    </PropertyGroup>
+         The suite is built by one SDK (global.json) and run on two: each target framework is the SDK
+         of its own version - net10.0 the compiler, the Razor generator and the ASP.NET Core of
+         .NET 10, net11.0 those of .NET 11. The asset of the building SDK's own version takes exactly
+         that SDK, any other one the highest SDK of its version installed next to it, and the build
+         fails when there is none.
 
-    <Target Name="_CheckSdkDirectories" BeforeTargets="ResolveAssemblyReferences">
+         Both folders are named from NetCoreRoot, the same under Core MSBuild and under the .NET
+         Framework MSBuild of Visual Studio - not from MSBuildSDKsPath, which in Visual Studio is its
+         own MSBuild\Sdks folder, where there is no Razor SDK (the generator list came out empty
+         there, and every test failed in Assembly.LoadFrom("") instead of at build), and not from
+         RoslynTargetsPath, which is the building SDK's only. The compiler is the one in
+         Roslyn\bincore, the .NET build of it, which is what a test process on .NET loads.
+
+         This is a target because picking the highest of several installed SDKs is not something an
+         evaluation can do. -->
+    <Target Name="_FindSdk"
+            BeforeTargets="ResolveAssemblyReferences;GetAssemblyAttributes"
+            Condition="'$(TargetFramework)' != ''">
+        <PropertyGroup>
+            <_SdkBand>$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)'))</_SdkBand>
+            <_SdkRoot>$([MSBuild]::NormalizeDirectory('$(NetCoreRoot)', 'sdk'))</_SdkRoot>
+            <_SdkVersion Condition="'$(_SdkBand)' == '$(BundledNETCoreAppTargetFrameworkVersion)'">$(NETCoreSdkVersion)</_SdkVersion>
+            <_HighestSdkVersion>0.0</_HighestSdkVersion>
+        </PropertyGroup>
+
+        <ItemGroup Condition="'$(_SdkVersion)' == ''">
+            <_InstalledSdkDirectory Include="$([System.IO.Directory]::GetDirectories('$(_SdkRoot)', '$(_SdkBand).*'))" />
+            <_InstalledSdk Include="@(_InstalledSdkDirectory)" Version="%(Filename)%(Extension)" />
+        </ItemGroup>
+
+        <!-- Batched, so this is a loop over the installed SDKs keeping the highest one. -->
+        <PropertyGroup>
+            <_SdkVersion Condition="'%(_InstalledSdk.Version)' != '' and $([MSBuild]::VersionGreaterThan('%(_InstalledSdk.Version)', '$(_HighestSdkVersion)'))">%(_InstalledSdk.Version)</_SdkVersion>
+            <_HighestSdkVersion Condition="'$(_SdkVersion)' != ''">$(_SdkVersion)</_HighestSdkVersion>
+        </PropertyGroup>
+
+        <Error Condition="'$(_SdkVersion)' == ''"
+               Text="No .NET $(_SdkBand) SDK was found in '$(_SdkRoot)'. The $(TargetFramework) asset of this suite runs on the compiler and the Razor generator of that SDK, so it has to be installed next to the one building it ($(NETCoreSdkVersion))." />
+
+        <PropertyGroup>
+            <_SdkDirectory>$([MSBuild]::NormalizeDirectory('$(_SdkRoot)', '$(_SdkVersion)'))</_SdkDirectory>
+            <_SdkRoslynDirectory>$([MSBuild]::NormalizeDirectory('$(_SdkDirectory)', 'Roslyn', 'bincore'))</_SdkRoslynDirectory>
+            <_SdkRazorGeneratorDirectory>$([MSBuild]::NormalizeDirectory('$(_SdkDirectory)', 'Sdks', 'Microsoft.NET.Sdk.Razor', 'source-generators'))</_SdkRazorGeneratorDirectory>
+        </PropertyGroup>
+
+        <ItemGroup>
+            <_SdkRazorGenerator Include="$(_SdkRazorGeneratorDirectory)*.dll" />
+        </ItemGroup>
+
         <Error Condition="!Exists('$(_SdkRoslynDirectory)Microsoft.CodeAnalysis.CSharp.dll')"
-               Text="The SDK's compiler was not found at '$(_SdkRoslynDirectory)'. The suite has to run on the compiler of the SDK that ships the Razor generator." />
+               Text="The compiler of the .NET SDK $(_SdkVersion) was not found at '$(_SdkRoslynDirectory)'. The suite has to run on the compiler of the SDK that ships the Razor generator." />
         <Error Condition="'@(_SdkRazorGenerator)' == ''"
-               Text="The SDK's Razor source generator was not found at '$(_SdkRazorGeneratorDirectory)'. The suite runs Razor's generator next to the generator under test." />
+               Text="The Razor source generator of the .NET SDK $(_SdkVersion) was not found at '$(_SdkRazorGeneratorDirectory)'. The suite runs Razor's generator next to the generator under test." />
+
+        <ItemGroup>
+            <Reference Include="$(_SdkRoslynDirectory)Microsoft.CodeAnalysis.dll" />
+            <Reference Include="$(_SdkRoslynDirectory)Microsoft.CodeAnalysis.CSharp.dll" />
+            <!-- Where the generators are, the way buildTransitive/Majipro.Converter.targets tells the
+                 generator in a consuming build. -->
+            <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+                <_Parameter1>RazorGenerator</_Parameter1>
+                <_Parameter2>@(_SdkRazorGenerator->'%(FullPath)', '|')</_Parameter2>
+            </AssemblyAttribute>
+        </ItemGroup>
     </Target>
 
     <ItemGroup>
-        <Reference Include="$(_SdkRoslynDirectory)Microsoft.CodeAnalysis.dll" />
-        <Reference Include="$(_SdkRoslynDirectory)Microsoft.CodeAnalysis.CSharp.dll" />
         <!-- What a Blazor or MVC project compiles against, so the Razor files of the cases compile. -->
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
-        <PackageReference Include="Microsoft.NET.Test.Sdk" Version="[18.10.1,)" />
-        <PackageReference Include="MSTest" Version="[4.4.0,)" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <_SdkRazorGenerator Include="$(_SdkRazorGeneratorDirectory)*.dll" />
-        <!-- Where the generators are, the way buildTransitive/Majipro.Converter.targets tells the generator in a
-             consuming build. -->
-        <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-            <_Parameter1>RazorGenerator</_Parameter1>
-            <_Parameter2>@(_SdkRazorGenerator->'%(FullPath)', '|')</_Parameter2>
-        </AssemblyAttribute>
-    </ItemGroup>
-
-    <ItemGroup>
-        <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting"/>
     </ItemGroup>
 
     <ItemGroup>
@@ -83,7 +108,10 @@
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>
         <Compile Remove="**\*.razor.cs" />
-        <None Include="**\*.razor.cs">
+        <!-- An item written out is not subject to the SDK's default excludes, and the copies of
+             these very files in bin\ match the glob: without the exclude every build copied the
+             previous build's output one folder deeper into itself. -->
+        <None Include="**\*.razor.cs" Exclude="bin\**;obj\**">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>
     </ItemGroup>

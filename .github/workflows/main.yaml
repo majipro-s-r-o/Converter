@@ -25,7 +25,13 @@ jobs:
             -   name: Setup .NET
                 uses: actions/setup-dotnet@v4
                 with:
-                    dotnet-version: '10.0.x'
+                    # global.json makes the .NET 11 SDK the one that builds. The .NET 10 SDK is
+                    # installed next to it for the net10.0 assets of the test projects: its runtime
+                    # runs them, and Converter.Generator.Razor.Test takes its compiler and its Razor
+                    # generator from it.
+                    dotnet-version: |
+                        10.0.x
+                        11.0.x
 
             -   name: Restore tools
                 run: dotnet tool restore
